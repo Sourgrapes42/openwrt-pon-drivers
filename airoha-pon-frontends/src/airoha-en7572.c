@@ -817,9 +817,14 @@ static void en7572_ready_work(struct work_struct *work)
 		goto out_unlock;
 
 	if (en7572_read_u32(en->runtime, EN7572_SYSTEM_STATUS_REG, &sys)) {
-		/* An unreadable bus proves nothing; keep the last answer. */
-		schedule_delayed_work(&en->ready_work,
-		                      msecs_to_jiffies(EN7572_READY_POLL_MS));
+		/* An unreadable bus proves nothing; keep the last answer and back off. */
+		delay = time_after(jiffies,
+		                   en->gate_opened +
+		                           msecs_to_jiffies(
+		                                   EN7572_READY_POLL_WINDOW_MS)) ?
+		                EN7572_READY_POLL_IDLE_MS :
+		                EN7572_READY_POLL_MS;
+		schedule_delayed_work(&en->ready_work, msecs_to_jiffies(delay));
 		goto out_unlock;
 	}
 
@@ -876,6 +881,15 @@ static void en7572_sample_work(struct work_struct *work)
 		goto out_unlock;
 	shot = en->sample_shot;
 	if (shot >= ARRAY_SIZE(en7572_sample_ms))
+		goto out_unlock;
+	/*
+	 * Ignore a stale worker from a previous gate epoch that blocked on
+	 * en->lock while the gate closed and reopened; mod_delayed_work()
+	 * already scheduled the real t+2.0s shot for the new epoch.
+	 */
+	if (!shot &&
+	    time_before(jiffies,
+	                en->gate_opened + msecs_to_jiffies(en7572_sample_ms[0])))
 		goto out_unlock;
 
 	en7572_log_state_locked(en, en7572_sample_tag[shot]);
