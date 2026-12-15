@@ -290,7 +290,7 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 			           airoha_xgpon_read(xpon,
 			                             AIROHA_XGPON_RX_ERR_STS) :
 			           0;
-		bwm_check = (events & AIROHA_XGPON_INT_BWM_CHECK) ?
+		bwm_check = (events & AIROHA_XGPON_INT_BWM_CHECK_ERROR) ?
 			            airoha_xgpon_read(
 					    xpon, AIROHA_XGPON_DBG_BWM_CHK_STS) :
 			            0;
@@ -323,7 +323,7 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 			airoha_xgpon_write(xpon, AIROHA_XGPON_RX_ERR_STS,
 			                   U32_MAX);
 		}
-		if (events & AIROHA_XGPON_INT_BWM_CHECK) {
+		if (events & AIROHA_XGPON_INT_BWM_CHECK_ERROR) {
 			WRITE_ONCE(xpon->stats.latched_bwm_check,
 			           READ_ONCE(xpon->stats.latched_bwm_check) |
 			                   bwm_check);
