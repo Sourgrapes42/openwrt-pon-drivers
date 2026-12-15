@@ -181,12 +181,17 @@ static ssize_t omci_msk_store(struct device *dev, struct device_attribute *attr,
 	 */
 	mutex_lock(&xpon->state_lock);
 	if (!xpon->active_mode_valid ||
-	    airoha_xpon_mode_is_epon(xpon->active_mode) ||
-	    xpon->onu_state != AIROHA_XGPON_O5) {
+	    airoha_xpon_mode_is_epon(xpon->active_mode)) {
 		ret = -ENOLINK;
 		goto out_state;
 	}
 	mutex_lock(&xpon->ploam_lock);
+	if (!READ_ONCE(xpon->mac_initialized) ||
+	    xpon->onu_state != AIROHA_XGPON_O5) {
+		ret = -ENOLINK;
+		mutex_unlock(&xpon->ploam_lock);
+		goto out_state;
+	}
 	ret = airoha_xpon_install_omci_msk(xpon, key);
 	mutex_unlock(&xpon->ploam_lock);
 

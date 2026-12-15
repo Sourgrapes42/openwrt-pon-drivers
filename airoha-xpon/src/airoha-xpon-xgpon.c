@@ -59,7 +59,7 @@ static void airoha_xpon_xgpon_terminate_mbi_rx(struct airoha_xpon *xpon,
 	if (ret)
 		dev_warn_ratelimited(
 			xpon->dev,
-			"timed out terminating FE GDM2 MBI RX (%s): %d\n",
+			"failed to terminate FE GDM2 MBI RX (%s): %d\n",
 			reason, ret);
 }
 
@@ -160,7 +160,7 @@ void airoha_xpon_set_onu_state(struct airoha_xpon *xpon,
 	                         AIROHA_XGPON_ACTIVATION_STATE_MASK,
 	                         FIELD_PREP(AIROHA_XGPON_ACTIVATION_STATE_MASK,
 	                                    state));
-	xpon->onu_state = state;
+	WRITE_ONCE(xpon->onu_state, state);
 	airoha_xpon_leds_update(xpon);
 }
 
@@ -278,31 +278,62 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 	 * the acknowledge above: the MAC answers them in hardware.
 	 */
 	if (events & AIROHA_XGPON_INT_ERROR_MASK) {
-		fifo_error = airoha_xgpon_read(xpon, AIROHA_XGPON_FIFO_ERR_STS);
-		tx_error = airoha_xgpon_read(xpon, AIROHA_XGPON_TX_ERR_STS);
-		rx_error = airoha_xgpon_read(xpon, AIROHA_XGPON_RX_ERR_STS);
-		bwm_check =
-			airoha_xgpon_read(xpon, AIROHA_XGPON_DBG_BWM_CHK_STS);
-		WRITE_ONCE(xpon->stats.latched_fifo_error,
-		           READ_ONCE(xpon->stats.latched_fifo_error) |
-		                   fifo_error);
-		WRITE_ONCE(xpon->stats.latched_tx_error,
-		           READ_ONCE(xpon->stats.latched_tx_error) | tx_error);
-		WRITE_ONCE(xpon->stats.latched_rx_error,
-		           READ_ONCE(xpon->stats.latched_rx_error) | rx_error);
-		WRITE_ONCE(xpon->stats.latched_bwm_check,
-		           READ_ONCE(xpon->stats.latched_bwm_check) |
-		                   bwm_check);
+		fifo_error = (events & AIROHA_XGPON_INT_FIFO_ERROR) ?
+			             airoha_xgpon_read(
+					     xpon, AIROHA_XGPON_FIFO_ERR_STS) :
+			             0;
+		tx_error = (events & AIROHA_XGPON_INT_TX_ERROR) ?
+			           airoha_xgpon_read(xpon,
+			                             AIROHA_XGPON_TX_ERR_STS) :
+			           0;
+		rx_error = (events & AIROHA_XGPON_INT_RX_ERROR) ?
+			           airoha_xgpon_read(xpon,
+			                             AIROHA_XGPON_RX_ERR_STS) :
+			           0;
+		bwm_check = (events & AIROHA_XGPON_INT_BWM_CHECK) ?
+			            airoha_xgpon_read(
+					    xpon, AIROHA_XGPON_DBG_BWM_CHK_STS) :
+			            0;
+		if (events & AIROHA_XGPON_INT_FIFO_ERROR) {
+			mutex_lock(&xpon->ploam_lock);
+			WRITE_ONCE(xpon->stats.latched_fifo_error,
+			           READ_ONCE(xpon->stats.latched_fifo_error) |
+			                   fifo_error);
+			if (fifo_error &
+			    AIROHA_XGPON_FIFO_ERR_RX_MBI_HEADER_OVERRUN)
+				xpon->stats.rx_mbi_header_overrun_irq_count++;
+			if (fifo_error &
+			    AIROHA_XGPON_FIFO_ERR_RX_MBI_PAYLOAD_OVERRUN)
+				xpon->stats.rx_mbi_payload_overrun_irq_count++;
+			mutex_unlock(&xpon->ploam_lock);
+			airoha_xgpon_write(xpon, AIROHA_XGPON_FIFO_ERR_STS,
+			                   U32_MAX);
+		}
+		if (events & AIROHA_XGPON_INT_TX_ERROR) {
+			WRITE_ONCE(xpon->stats.latched_tx_error,
+			           READ_ONCE(xpon->stats.latched_tx_error) |
+			                   tx_error);
+			airoha_xgpon_write(xpon, AIROHA_XGPON_TX_ERR_STS,
+			                   U32_MAX);
+		}
+		if (events & AIROHA_XGPON_INT_RX_ERROR) {
+			WRITE_ONCE(xpon->stats.latched_rx_error,
+			           READ_ONCE(xpon->stats.latched_rx_error) |
+			                   rx_error);
+			airoha_xgpon_write(xpon, AIROHA_XGPON_RX_ERR_STS,
+			                   U32_MAX);
+		}
+		if (events & AIROHA_XGPON_INT_BWM_CHECK) {
+			WRITE_ONCE(xpon->stats.latched_bwm_check,
+			           READ_ONCE(xpon->stats.latched_bwm_check) |
+			                   bwm_check);
+			airoha_xgpon_write(xpon, AIROHA_XGPON_DBG_BWM_CHK_STS,
+			                   U32_MAX);
+		}
 		xpon->stats.mac_error_irq_count++;
-		if (fifo_error & AIROHA_XGPON_FIFO_ERR_RX_MBI_HEADER_OVERRUN)
-			xpon->stats.rx_mbi_header_overrun_irq_count++;
-		if (fifo_error & AIROHA_XGPON_FIFO_ERR_RX_MBI_PAYLOAD_OVERRUN)
-			xpon->stats.rx_mbi_payload_overrun_irq_count++;
-
-		airoha_xgpon_write(xpon, AIROHA_XGPON_FIFO_ERR_STS, U32_MAX);
-		airoha_xgpon_write(xpon, AIROHA_XGPON_TX_ERR_STS, U32_MAX);
-		airoha_xgpon_write(xpon, AIROHA_XGPON_RX_ERR_STS, U32_MAX);
-		airoha_xgpon_write(xpon, AIROHA_XGPON_DBG_BWM_CHK_STS, U32_MAX);
+		/* Re-clear summary bits after clearing detailed W1C registers. */
+		airoha_xgpon_write(xpon, AIROHA_XGPON_INT_STATUS,
+		                   events & AIROHA_XGPON_INT_ERROR_MASK);
 		dev_warn_ratelimited(
 			xpon->dev,
 			"XG-PON MAC error: int=0x%08x fifo=0x%08x tx=0x%08x rx=0x%08x bwm=0x%08x\n",
@@ -324,6 +355,8 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 				airoha_xgpon_update_bits(
 					xpon, AIROHA_XGPON_INT_ENABLE,
 					AIROHA_XGPON_INT_FIFO_ERROR, 0);
+				(void)airoha_xgpon_read(
+					xpon, AIROHA_XGPON_INT_ENABLE);
 				airoha_xgpon_write(
 					xpon, AIROHA_XGPON_FIFO_ERR_STS,
 					AIROHA_XGPON_FIFO_ERR_RX_MBI_MASK);
@@ -356,7 +389,8 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 		dev_warn_ratelimited(
 			xpon->dev,
 			"PLOAMd FIFO drain reached the per-IRQ safety limit\n");
-	if (atomic_read(&xpon->mac_restart_pending) ||
+	if (atomic_read(&xpon->phy_events) ||
+	    atomic_read(&xpon->mac_restart_pending) ||
 	    atomic_read(&xpon->tx_resync_pending) ||
 	    atomic_read(&xpon->data_path_retry_pending))
 		mod_delayed_work(system_wq, &xpon->link_work, 0);
@@ -371,7 +405,9 @@ irqreturn_t airoha_xpon_xgpon_irq(struct airoha_xpon *xpon)
 void airoha_xpon_xgpon_mask_irqs(struct airoha_xpon *xpon)
 {
 	airoha_xgpon_write(xpon, AIROHA_XGPON_INT_ENABLE, 0);
+	(void)airoha_xgpon_read(xpon, AIROHA_XGPON_INT_ENABLE);
 	airoha_pon_phy_write(xpon, AIROHA_XGPON_PHY_INT_ENABLE, 0);
+	(void)airoha_pon_phy_read(xpon, AIROHA_XGPON_PHY_INT_ENABLE);
 }
 
 bool airoha_xpon_xgpon_los(struct airoha_xpon *xpon)
@@ -509,12 +545,13 @@ static int airoha_xpon_xgpon_start_control(struct airoha_xpon *xpon)
 	airoha_xgpon_write(xpon, AIROHA_XGPON_INT_STATUS,
 	                   AIROHA_XGPON_INT_ACTIVATION_MASK |
 	                           AIROHA_XGPON_INT_ERROR_MASK);
+	/* Publish initialized state before unmasking level-triggered MAC IRQs. */
+	xpon->lifecycle = AIROHA_XPON_PROTOCOL_ACTIVATING;
+	xpon->xgpon_irq_enabled = true;
+	WRITE_ONCE(xpon->mac_initialized, true);
 	airoha_xgpon_write(xpon, AIROHA_XGPON_INT_ENABLE,
 	                   AIROHA_XGPON_INT_ACTIVATION_MASK |
 	                           AIROHA_XGPON_INT_FIFO_ERROR);
-	xpon->xgpon_irq_enabled = true;
-	xpon->mac_initialized = true;
-	xpon->lifecycle = AIROHA_XPON_PROTOCOL_ACTIVATING;
 
 	if (stopped) {
 		dev_warn(
@@ -811,16 +848,19 @@ void airoha_xpon_xgpon_stop_rx(struct airoha_xpon *xpon)
 		airoha_xpon_xgpon_stop_mac_interfaces(xpon, "rx-deactivate");
 	airoha_xgpon_update_bits(xpon, AIROHA_XGPON_SW_RST,
 	                         AIROHA_XGPON_MAC_RESET_RELEASED, 0);
+	/* Flush posted SW_RST write before pulsing FE GDM2 MBI_RX_TERMINATE. */
+	(void)airoha_xgpon_read(xpon, AIROHA_XGPON_SW_RST);
 	if (xpon->mac_initialized)
 		airoha_xpon_xgpon_terminate_mbi_rx(xpon, "rx-deactivate");
 	airoha_xpon_clear_assignment(xpon);
-	xpon->onu_state = airoha_xpon_xgpon_idle_state(xpon);
-	xpon->mac_initialized = false;
+	WRITE_ONCE(xpon->onu_state, airoha_xpon_xgpon_idle_state(xpon));
+	WRITE_ONCE(xpon->mac_initialized, false);
 	xpon->crypto.default_ploam_ik_programmed = false;
 	xpon->crypto.activation_keys_programmed = false;
 	xpon->burst_profile_programmed = false;
 	xpon->rx_active = false;
 	xpon->lifecycle = AIROHA_XPON_WAIT_OPTICAL_SIGNAL;
+	airoha_xpon_leds_update(xpon);
 }
 
 void airoha_xpon_xgpon_restart_mac(struct airoha_xpon *xpon, const char *reason)
@@ -837,11 +877,12 @@ void airoha_xpon_xgpon_restart_mac(struct airoha_xpon *xpon, const char *reason)
 		airoha_xpon_xgpon_stop_mac_interfaces(xpon, reason);
 	airoha_xgpon_update_bits(xpon, AIROHA_XGPON_SW_RST,
 	                         AIROHA_XGPON_MAC_RESET_RELEASED, 0);
+	(void)airoha_xgpon_read(xpon, AIROHA_XGPON_SW_RST);
 	if (xpon->mac_initialized)
 		airoha_xpon_xgpon_terminate_mbi_rx(xpon, reason);
 	airoha_xpon_clear_assignment(xpon);
 	airoha_xpon_set_onu_state(xpon, airoha_xpon_xgpon_idle_state(xpon));
-	xpon->mac_initialized = false;
+	WRITE_ONCE(xpon->mac_initialized, false);
 	xpon->crypto.default_ploam_ik_programmed = false;
 	xpon->crypto.activation_keys_programmed = false;
 	xpon->burst_profile_programmed = false;

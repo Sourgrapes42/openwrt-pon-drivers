@@ -174,6 +174,14 @@ void airoha_xpon_leds_update(struct airoha_xpon *xpon)
 	if (!leds)
 		return;
 
+	/*
+	 * leds->lock is a leaf lock (state_lock/ploam_lock/trigger_lock ->
+	 * leds->lock). Snapshot xpon state under leds->lock so concurrent
+	 * callers from state_lock and ploam_lock domains cannot overwrite a
+	 * newer O5/O7 transition with a stale snapshot.
+	 */
+	mutex_lock(&leds->lock);
+
 	/* Optical loss uses a 500 ms blink period. */
 	line_running = READ_ONCE(xpon->lifecycle) != AIROHA_XPON_STOPPED;
 	optical_signal = READ_ONCE(xpon->optical_signal);
@@ -212,8 +220,6 @@ void airoha_xpon_leds_update(struct airoha_xpon *xpon)
 		}
 	}
 
-	/* Keep the LED mutex outside the state_lock/ploam_lock hardware order. */
-	mutex_lock(&leds->lock);
 	if (leds->los.state != los) {
 		leds->los.state = los;
 		airoha_xpon_led_apply(&leds->los, los);

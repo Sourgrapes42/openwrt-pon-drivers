@@ -342,6 +342,13 @@ void airoha_xpon_enter_emergency_stop(struct airoha_xpon *xpon)
 		airoha_xpon_set_gem(xpon, onu_id, false, true);
 	airoha_xpon_clear_assignment(xpon);
 	airoha_xpon_clear_tconts_locked(xpon);
+	/*
+	 * Restore the ITU-T G.987.3 default broadcast PIK in group 1 so
+	 * broadcast Disable_Serial_Number(enable) passes hardware MIC checks
+	 * even if O5 previously selected group 0 or overwrote PIK1 via OMCI.
+	 */
+	airoha_xpon_program_default_ploam_ik(xpon);
+	xpon->crypto.activation_keys_programmed = false;
 	if (xpon->xgpon_irq_enabled) {
 		airoha_xgpon_write(xpon, AIROHA_XGPON_INT_STATUS,
 		                   AIROHA_XGPON_INT_FIFO_ERROR);
@@ -680,8 +687,13 @@ static int airoha_xpon_program_profile(struct airoha_xpon *xpon,
 		return ret ?: -EAGAIN;
 	}
 
-	/* Clear stale W1C errors before publishing profile validity. */
-	airoha_xpon_clear_mac_errors(xpon);
+	/*
+	 * Clear stale W1C errors before publishing initial profile validity,
+	 * but never wipe FIFO_ERR_STS during O5 or an active RX MBI overrun
+	 * debounce window when periodic Burst_Profile broadcasts arrive.
+	 */
+	if (xpon->onu_state != AIROHA_XGPON_O5 && !xpon->rx_overrun_pending)
+		airoha_xpon_clear_mac_errors(xpon);
 	airoha_xgpon_write(xpon, AIROHA_XGPON_US_PROF_VLD, valid_reg);
 
 	return 0;
@@ -732,6 +744,7 @@ static int airoha_xpon_send_registration(struct airoha_xpon *xpon, u8 seq)
 {
 	u8 message[AIROHA_XGPON_PLOAMU_BYTES] = {};
 
+	message[3] = airoha_xpon_active_ploam_ik_index(xpon);
 	message[4] = xpon->onu_id >> 8;
 	message[5] = xpon->onu_id;
 	message[6] = AIROHA_XGPON_PLOAMU_REGISTRATION;
@@ -1082,7 +1095,8 @@ static int airoha_xpon_accept_ranging_time(struct airoha_xpon *xpon,
 	 * A small step is written while bursts continue. A larger one is left
 	 * to link_work, which stops upstream and resynchronises TX around it.
 	 */
-	if (step < AIROHA_XGPON_EQD_DIRECT_STEP)
+	if (step < AIROHA_XGPON_EQD_DIRECT_STEP &&
+	    !atomic_read(&xpon->tx_resync_pending))
 		airoha_xpon_write_eqd(xpon);
 	else
 		atomic_set(&xpon->tx_resync_pending,
