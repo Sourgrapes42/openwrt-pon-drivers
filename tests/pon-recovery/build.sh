@@ -7,6 +7,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 EN="$R/airoha-pon-frontends/src/airoha-en7572.c"
 XP="$R/airoha-xpon/src/airoha-xpon-epon.c"
 MAIN="$R/airoha-xpon/src/airoha-xpon-main.c"
+PROTO="$R/airoha-xpon/src/airoha-xpon-proto.h"
 T=$(mktemp -d "${TMPDIR:-/tmp}/phase1-p1.XXXXXX")
 trap 'rm -rf "$T"' 0
 trap 'exit 1' HUP INT TERM
@@ -44,7 +45,7 @@ extract "$XP" 'int airoha_xpon_epon_recover_tx(' xp_recover.c
 extract "$XP" 'int airoha_xpon_epon_advance(' xp_advance.c
 extract "$MAIN" 'static void airoha_xpon_advance_rx_locked(' xp_advance_rx.c
 extract "$MAIN" 'static void airoha_xpon_link_work(' xp_link_work.c
-cp "$H/harness.c" "$H/stubs.h" "$T/"
+cp "$H/harness.c" "$H/stubs.h" "$PROTO" "$T/"
 "${CC:-cc}" -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable \
     -o "$T/harness" "$T/harness.c"
 "$T/harness"

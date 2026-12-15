@@ -21,6 +21,7 @@ ARGS, REST = PARSER.parse_known_args()
 SOURCE = ARGS.source.resolve()
 EPON = 'airoha-xpon/src/airoha-xpon-epon.c'
 MAIN = 'airoha-xpon/src/airoha-xpon-main.c'
+PROTO = 'airoha-xpon/src/airoha-xpon-proto.h'
 EN7572 = 'airoha-pon-frontends/src/airoha-en7572.c'
 
 
@@ -33,7 +34,7 @@ class RecoveryTests(unittest.TestCase):
     def run_mutant(self, path, pattern, replacement, missing_function=False):
         with tempfile.TemporaryDirectory(prefix='pon-recovery-mutant-') as tmp:
             fixture = Path(tmp)
-            for name in (EPON, MAIN, EN7572):
+            for name in (EPON, MAIN, PROTO, EN7572):
                 target = fixture / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(SOURCE / name, target)
@@ -53,7 +54,7 @@ class RecoveryTests(unittest.TestCase):
     def test_production_worker_recovers(self):
         result = self.build(SOURCE)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(sum(line.startswith('PASS ') for line in result.stdout.splitlines()), 29)
+        self.assertEqual(sum(line.startswith('PASS ') for line in result.stdout.splitlines()), 30)
         self.assertIn('All production-worker recovery assertions passed', result.stdout)
 
     def test_rejects_broken_helper(self):

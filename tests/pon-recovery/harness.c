@@ -33,6 +33,7 @@ static int en7572_update_bits(struct en7572 *en, u16 reg, u32 mask, u32 value)
     return en7572_write(en->runtime, reg, NULL, 4);
 }
 static void en7572_log_state(struct en7572 *en, const char *tag) { (void)en; (void)tag; }
+static void en7572_log_state_locked(struct en7572 *en, const char *tag) { (void)en; (void)tag; }
 static const unsigned int en7572_sample_ms[] = {2000, 2000, 4000};
 static struct en7572 EN;
 static u8 BOB[512];
@@ -210,6 +211,36 @@ static int healthy_case(void)
     puts("PASS prepared frontend: no redundant prepare");
     return 0;
 }
+static int proto_helper_cases(void)
+{
+    unsigned long delay = 250;
+    u32 out_eqd = 0;
+    u64 out_step = 0;
+
+    /* Debounce across unsigned long wraparound without underflow. */
+    CHECK(airoha_xpon_debounce_remaining(ULONG_MAX - 10UL, 40UL, 250, &delay));
+    CHECK(delay == 51UL);
+    delay = 250;
+    CHECK(!airoha_xpon_debounce_remaining(40UL, 40UL, 250, &delay));
+    CHECK(delay == 250);
+    CHECK(!airoha_xpon_debounce_remaining(50UL, 40UL, 250, &delay));
+
+    /* XGS-PON EqD clamping and saturating delta computation. */
+    CHECK(airoha_xpon_eqd_to_reg(AIROHA_XGPON_EQD_XGSPON_MAX + 5, true) ==
+          (AIROHA_XGPON_EQD_XGSPON_MAX << 2));
+    airoha_xpon_compute_eqd(U32_MAX - 10, 100, false, true, true, &out_eqd, &out_step);
+    CHECK(out_eqd == U32_MAX && out_step == 40ULL);
+    airoha_xpon_compute_eqd(10, 100, false, false, false, &out_eqd, &out_step);
+    CHECK(out_eqd == 0 && out_step == 10ULL);
+
+    /* O7 PLOAMd filtering and Ranging_Time ACK rules. */
+    CHECK(airoha_xpon_o7_ignore_ploamd(7, 7, 0x05, 0x06));
+    CHECK(!airoha_xpon_o7_ignore_ploamd(7, 7, 0x06, 0x06));
+    CHECK(airoha_xpon_should_ack_ranging(true, true, 0));
+    CHECK(!airoha_xpon_should_ack_ranging(true, false, 0));
+    puts("PASS proto helpers: debounce wraparound, EqD clamp, O7 filter");
+    return 0;
+}
 int main(void)
 {
     CHECK(reset_world() == 0);
@@ -220,6 +251,7 @@ int main(void)
         CHECK(recovery_case(stage, 1, 5) == 0);
     }
     CHECK(healthy_case() == 0);
+    CHECK(proto_helper_cases() == 0);
     puts("All production-worker recovery assertions passed");
     return 0;
 }

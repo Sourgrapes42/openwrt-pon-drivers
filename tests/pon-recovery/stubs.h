@@ -5,13 +5,13 @@
 #include <string.h>
 #include <errno.h>
 #include <stddef.h>
-typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16;
+#include "airoha-xpon-proto.h"
+typedef int16_t s16;
 #define BIT(n) (1UL << (n))
 #define GENMASK(h, l) (((~0UL) << (l)) & (~0UL >> (sizeof(long) * 8 - 1 - (h))))
 #define FIELD_PREP(m, v) (((unsigned long)(v) << __builtin_ctzl(m)) & (m))
 #define READ_ONCE(x) (x)
 #define WRITE_ONCE(x, v) ((x) = (v))
-#define U32_MAX 0xffffffffU
 struct mutex { int held; };
 static inline void mutex_lock(struct mutex *m) { m->held++; }
 static inline void mutex_unlock(struct mutex *m) { m->held--; }
@@ -55,10 +55,14 @@ static inline int atomic_xchg(int *p, int value) { int old = *p; *p = value; ret
 #define airoha_xpon_xgpon_restart_mac(...) ((void)0)
 #define airoha_xpon_retry_data_paths(...) ((void)0)
 #define airoha_xpon_xgpon_note_serial_number(...) ((void)0)
-#define airoha_xpon_xgpon_emergency_stop(...) ((void)0)
+#define airoha_xpon_enter_emergency_stop(...) ((void)0)
 #define airoha_xpon_xgpon_enable_serial_number(...) ((void)0)
+#define airoha_xpon_xgpon_to1_expired(...) (false)
+#define airoha_xpon_xgpon_rx_overrun_persists(...) (false)
+#define airoha_xpon_xgpon_tx_stalled(...) (false)
 #define airoha_xpon_popup_timeout(...) ((void)0)
 #define airoha_xpon_xgpon_counters_update(...) ((void)0)
+#define AIROHA_XGPON_RESTART_DISABLE 1
 static inline u16 get_unaligned_le16(const u8 *p) { return p[0] | (p[1] << 8); }
 enum airoha_pon_frontend_mode {
 	AIROHA_PON_FRONTEND_MODE_GPON, AIROHA_PON_FRONTEND_MODE_XGPON,
